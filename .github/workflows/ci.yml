@@ -9,22 +9,30 @@ on:
     branches: [main, 'integration/**', 'task-*']
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint-test:
-    name: Lint, typecheck, unit tests
+    name: Lint, typecheck, unit tests (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['20', '22']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: ${{ matrix.node-version }}
           cache: 'npm'
       - run: npm ci
       - run: npm run typecheck
       - run: npm run test:coverage
       - run: npm run build
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.node-version == '20'
         with:
           name: coverage
           path: coverage/
