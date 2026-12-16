@@ -34,6 +34,24 @@ export const CLIENT_ERROR_CODES = {
   EXCEPTION: 'MOODLE_WS_EXCEPTION',
 } as const;
 
+/**
+ * Functions that change state. They are sent exactly once: a retry after a
+ * lost response would repeat the write (undo_last would undo its own undo,
+ * new_module would create a second module).
+ */
+export const WRITE_FUNCTIONS: ReadonlySet<string> = new Set([
+  'local_contentapi_update_fields',
+  'local_contentapi_undo_batch',
+  'local_contentapi_undo_last',
+  'local_contentapi_rollback',
+  'local_contentapi_purge_revisions',
+  'local_contentapi_purge_course_cache',
+  'core_courseformat_new_module',
+]);
+
+const MAYBE_APPLIED =
+  ' The request may have been applied; check get_revisions (or get_fields) before retrying.';
+
 export interface MoodleClient {
   /** Base URL of the Moodle instance (no trailing slash, no `/webservice/...`). */
   readonly baseUrl: string;
@@ -172,6 +190,7 @@ export function createMoodleClient(opts: MoodleClientOptions): MoodleClient {
           body: form,
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           signal: controller.signal,
+          redirect: 'error',
         });
       } catch (err) {
         if (isAbortError(err)) {
@@ -236,7 +255,6 @@ export function createMoodleClient(opts: MoodleClientOptions): MoodleClient {
             details: {
               exception: json.exception,
               errorcode,
-              debuginfo: json.debuginfo,
             },
           });
         }
@@ -246,7 +264,6 @@ export function createMoodleClient(opts: MoodleClientOptions): MoodleClient {
           details: {
             exception: json.exception,
             errorcode,
-            debuginfo: json.debuginfo,
           },
         });
       }
@@ -269,6 +286,21 @@ export function createMoodleClient(opts: MoodleClientOptions): MoodleClient {
       functionName: string,
       params: Record<string, unknown> = {},
     ): Promise<T> {
+      if (WRITE_FUNCTIONS.has(functionName)) {
+        try {
+          return await callOnce<T>(functionName, params);
+        } catch (e) {
+          const ambiguous =
+            e instanceof MoodleTimeoutError ||
+            (e instanceof MoodleWsError &&
+              (e.code === CLIENT_ERROR_CODES.NETWORK ||
+                e.code === CLIENT_ERROR_CODES.HTTP_5XX));
+          if (ambiguous) {
+            (e as MoodleWsError).message += MAYBE_APPLIED;
+          }
+          throw e;
+        }
+      }
       return pRetry(
         async () => {
           try {

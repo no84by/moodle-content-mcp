@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { loadConfig, ConfigError } from './config.js';
 import { createMoodleClient } from './client/moodle-client.js';
 import { createLogger } from './utils/logger.js';
+import { createFilesApi } from './contentapi/files.js';
 import { buildServer } from './server.js';
 
 async function main(): Promise<void> {
@@ -11,7 +12,7 @@ async function main(): Promise<void> {
     config = loadConfig();
   } catch (e) {
     const msg = e instanceof ConfigError ? e.message : (e as Error).message;
-    process.stderr.write(`moodle-mcp: ${msg}\n`);
+    process.stderr.write(`moodle-content-mcp: ${msg}\n`);
     process.exit(2);
   }
 
@@ -28,7 +29,11 @@ async function main(): Promise<void> {
     tokensPerSec: config.rateLimitPerSec,
   });
 
-  const server = buildServer({ client, logger });
+  const server = buildServer({
+    client,
+    logger,
+    files: createFilesApi({ baseUrl: config.moodleUrl, token: config.moodleWsToken }),
+  });
 
   const transport = new StdioServerTransport();
 
@@ -56,6 +61,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((e: unknown) => {
-  process.stderr.write(`moodle-mcp: fatal: ${(e as Error).message}\n`);
+  process.stderr.write(`moodle-content-mcp: fatal: ${(e as Error).message}\n`);
   process.exit(1);
 });

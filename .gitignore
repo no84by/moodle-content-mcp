@@ -1,5 +1,5 @@
 # Dependencies
-node_modules/
+node_modules
 
 # Build output
 dist/
@@ -28,6 +28,3 @@ Thumbs.db
 
 # npm pack output
 *.tgz
-
-# Ralph loop state (per-repo, not portable)
-.claude/ralph-loop.local.md

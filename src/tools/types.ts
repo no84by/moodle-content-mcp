@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type { MoodleClient } from '../client/moodle-client.js';
 import type { Logger } from '../utils/logger.js';
+import type { FilesApi } from '../contentapi/files.js';
 import { isMoodleWsError, MoodleWsError } from '../client/errors.js';
 
 /**
@@ -10,6 +11,8 @@ import { isMoodleWsError, MoodleWsError } from '../client/errors.js';
 export interface ToolContext {
   client: MoodleClient;
   logger: Logger;
+  /** Upload/download helper (holds the token; never exposes it). */
+  files?: FilesApi | undefined;
 }
 
 export interface ToolTextContent {

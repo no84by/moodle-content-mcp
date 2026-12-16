@@ -1,13 +1,13 @@
 {
-  "name": "@nahuelalbornoz/moodle-mcp",
-  "version": "0.5.2",
-  "description": "Model Context Protocol (MCP) server for Moodle. Lets AI agents publish and manage pedagogical content (lessons, resources, activities) in Moodle via Web Services API with guaranteed idempotency.",
+  "name": "moodle-content-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for the local_contentapi Moodle plugin: read, hash-guarded edit, undo of course text.",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "moodle-mcp": "./dist/index.js"
+    "moodle-content-mcp": "./dist/index.js"
   },
   "files": [
     "dist",
@@ -25,7 +25,6 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:integration": "vitest run --config vitest.integration.config.ts",
     "prepublishOnly": "npm run build"
   },
   "keywords": [
@@ -35,30 +34,21 @@
     "moodle-webservices",
     "lms",
     "ai-agent",
-    "claude",
-    "anthropic",
     "education",
     "edtech"
   ],
-  "author": "Italicia",
+  "author": "no84by",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/marcosnahuel/moodle-mcp.git"
+    "url": "git+https://github.com/no84by/moodle-content-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/marcosnahuel/moodle-mcp/issues"
+    "url": "https://github.com/no84by/moodle-content-mcp/issues"
   },
-  "homepage": "https://github.com/marcosnahuel/moodle-mcp#readme",
-  "publishConfig": {
-    "access": "public"
-  },
+  "homepage": "https://github.com/no84by/moodle-content-mcp#readme",
   "dependencies": {
-    "@google/genai": "^1.50.1",
     "@modelcontextprotocol/sdk": "^1.0.0",
-    "form-data": "^4.0.0",
-    "gray-matter": "^4.0.3",
-    "marked": "^14.0.0",
     "p-retry": "^6.2.0",
     "zod": "^3.23.0",
     "zod-to-json-schema": "^3.25.2"

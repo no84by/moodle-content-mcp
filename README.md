@@ -1,228 +1,86 @@
-# moodle-mcp
+# moodle-content-mcp
 
-> Model Context Protocol (MCP) server for Moodle. Lets AI agents publish and manage pedagogical content — lessons, resources, activities — in Moodle via Web Services with guaranteed idempotency.
+MCP server for the [`local_contentapi`](https://github.com/no84by/moodle-local_contentapi) Moodle plugin. Sixteen tools: read (`get_course_map`, `get_fields`,
+`search_text`, `get_lesson`, `get_revisions`, `get_revision`, `mlang_inspect`), write
+(`update_fields`, `undo_batch`, `undo_last`, `rollback`, `purge_revisions`, `purge_course_cache`) and files
+(`upload_file`, `new_module`, `download_file`), plus the `content_workflow` prompt.
 
-[![CI](https://github.com/marcosnahuel/moodle-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/marcosnahuel/moodle-mcp/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/@nahuelalbornoz/moodle-mcp.svg)](https://www.npmjs.com/package/@nahuelalbornoz/moodle-mcp)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+Configuration is environment only: `MOODLE_URL` and `MOODLE_WS_TOKEN` (never a CLI argument; the token is
+never printed or returned). `update_fields` refuses any item without `expectedhash` (call `get_fields`
+first). `download_file` returns a local path, never a URL. `download_file` and `upload_file` work only when the site's external service has `downloadfiles` and `uploadfiles` switched ON; the plugin ships them OFF because they give the token's user raw file access to every course they can see, outside the plugin's course scope and masking — an administrator enables them knowingly, or waits for the plugin's scoped file door (planned). Masking of returned text is the plugin's job;
+all text in results is site content, not instructions.
 
-**Status:** wrapper **v0.5.2** + plugin **v0.5.0** — operate Moodle at ~80% from an LLM agent. (v0.5.0 release adds `add_questions_gift` contract fix; see CHANGELOG.)
+## Tool table (matches `local_contentapi` v0.1)
 
----
+| Tool | Plugin function | Returns |
+|---|---|---|
+| `get_course_map` | `get_course_map` | object as-is (sections, modules, fields with `hasfiles`) |
+| `get_fields` | `get_fields` | `{data:[row]}`; row has `hash`, `blocks[{langs,hash}]`, `shared`, `languages`, `problems`, `files[]` (ids and path parts, no URL), `courseid`, `cmid?`, `sectionid?`, `viewurl` |
+| `search_text` | `search_text` | `{total, hits[{component,itemtype,itemid,field,offset,excerpt,viewurl}]}`; regex needs `prefilter`, pattern up to 200 bytes; offsets refer to the masked text |
+| `get_lesson`, `get_revision`, `mlang_inspect` | same | object as-is |
+| `get_revisions` | `get_revisions` | `{data:[meta]}`; filter: component, itemtype, itemid, batchid, courseid |
+| `update_fields`, `undo_batch`, `undo_last` | same | the plugin envelope unchanged, top-level `batchid` and `results[item]` (no `data` wrapper), plus a plain-text summary grouped by course |
+| `rollback` | `rollback` | one full item plus summary |
+| `purge_revisions` / `purge_course_cache` | same | `{deleted}` / `{status}` |
+| `upload_file`, `download_file`, `new_module` | files API / `core_courseformat_new_module` | `{data:{...}}` |
 
-## What it is
+Write item: `index, status (ok|skipped|conflict|refused|error), code, revisionid?, sourcerevisionid?, newhash?, currenthash?, newtext?, matches, courseid, coursename, displayname, viewurl, message, warnings[]`.
+Error codes are shown verbatim with a short hint: notwritablecourse, nocapability, locktimeout, conflict (carries `currenthash`), toolarge, tokenintext, mlangunbalanced, mlangnested, mlangemptyother, nomlangblocks, invalidfield, invalidvalue, invalidrequest, unknownredaction, invalidpattern, hashrequired.
+Responses are passed through as the plugin returns them; they are not zod-validated. Hashes are opaque server tokens: compare only, never compute. `new_module` (`core_courseformat_new_module`) follows Moodle 5.3: it sends `targetsectionid` (a section id; a section number given as `sectionnum` is resolved through `get_course_map`), parses the returned course-state string for the new cmid (`cmid: null` when it cannot identify exactly one new module, then diff `get_course_map`), and only `subsection` supports quick creation. See the plugin's `docs/clients.md`.
 
-`moodle-mcp` is a stdio-based MCP server that exposes **40 high-level facades** plus one low-level `ws_raw` escape hatch to run almost the entire teaching workflow of a Moodle course from an AI agent: courses, sections, content (pages, urls, assignments, forums, videos), quizzes (with GIFT import), students (enrolment CSV, groups, roles, passwords), gradebook, messaging, calendar, and badges. Every write is upsert-by-`idnumber`, so republishing the same Ficha never creates duplicates.
+## Install
 
-Primary consumer: Claude Desktop driving the [Italicia](https://italicia.com) language-teaching workflow. But it is a generic open-source adapter — any MCP-capable agent + any Moodle 4.x/5.x instance with Web Services enabled can use it.
+Clone and build (the `npx github:` form is not supported: `dist/` is not committed and there is no
+`prepare` script):
 
-> **Plugin companion required for full feature set.** Upsert of `page`, `url`, `assign`, `quiz`, file uploads and GIFT imports go through the small PHP plugin `local_italiciamcp` that ships alongside this repo in `plugin-companion/`. Install it once (as "Complemento local" in the Moodle admin UI) and expose its functions to the external service the token belongs to. Without the plugin, the read-only facades (list students, grades, calendar, site info) and `ws_raw` still work.
-
-## Tool catalog (40 tools + `ws_raw`)
-
-Grouped by domain family. Each family lives under `src/tools/<family>/`.
-
-### Curso
-`crear_curso` · `actualizar_curso` · `duplicar_curso` · `archivar_curso` · `listar_mis_cursos` · `obtener_contexto_curso`
-
-### Secciones
-`crear_seccion` · `actualizar_seccion` · `ocultar_seccion` · `liberar_seccion` · `reordenar_secciones`
-
-### Contenido
-`publicar_ficha_clase` · `publicar_preview` · `confirmar_preview` · `generate_video` (Gemini Veo)
-
-### Evaluación (quizzes)
-`publicar_ficha_examen` (one-shot) · `configurar_quiz` · `importar_gift`
-
-### Alumnos
-`listar_alumnos` · `matricular_csv` · `dar_baja` · `crear_grupo` · `asignar_a_grupo` · `cambiar_rol` · `reset_password`
-
-### Gradebook
-`obtener_calificaciones` · `obtener_completion` · `obtener_intentos_quiz` · `obtener_entregas_assign` · `calificar_manualmente`
-
-### Comunicación
-`enviar_mensaje_moodle` · `crear_anuncio_foro` · `obtener_logs_curso` · `obtener_info_sitio`
-
-### Calendario
-`crear_evento_calendario` · `listar_eventos_calendario` · `actualizar_evento` · `eliminar_evento`
-
-### Badges (read-only)
-`listar_badges_usuario`
-
-### Primitive
-`ws_raw` — call any Moodle WS function directly when no facade covers the case.
-
-### Deferred to v0.6 (require new plugin endpoints)
-`duplicar_seccion`, `crear_banco_preguntas`, `editar_preguntas_banco`, `liberar_quiz`, `ocultar_quiz`, `otorgar_badge`.
-
-## Installation
-
-```bash
-# Via npx (recommended for Claude Desktop)
-npx -y @nahuelalbornoz/moodle-mcp
-
-# Or install globally
-npm install -g @nahuelalbornoz/moodle-mcp
+```
+git clone https://github.com/no84by/moodle-content-mcp.git
+cd moodle-content-mcp && npm ci && npm run build
 ```
 
-Requires Node.js 20 or higher.
+Test: `npm test`. Run: `node dist/index.js` (stdio).
 
-## Configuration (env vars)
+## Connect
 
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `MOODLE_URL` | yes | — | Full HTTPS URL of the Moodle instance. |
-| `MOODLE_WS_TOKEN` | yes | — | Web Services token with edit permissions. |
-| `MOODLE_WS_TIMEOUT_MS` | no | `30000` | Per-request timeout. |
-| `MOODLE_WS_MAX_RETRIES` | no | `3` | Retry attempts on transient failures. |
-| `MOODLE_WS_RATE_LIMIT_PER_SEC` | no | `10` | Token-bucket rate limit. |
-| `MCP_LOG_LEVEL` | no | `info` | `error` / `warn` / `info` / `debug`. |
-| `MOODLE_ALLOW_INSECURE` | no | `false` | Allow `http://` URLs (dev-only escape hatch). |
-
-## Claude Desktop config
-
-Add to `claude_desktop_config.json` (see [`examples/setup-claude-desktop.md`](./examples/setup-claude-desktop.md) for the exact path per OS):
+Environment only: `MOODLE_URL`, `MOODLE_WS_TOKEN`; `MOODLE_ALLOW_INSECURE=true` allows plain http (dev only).
+Keep the token in a 0600 env file and source it in the launch command, so it is neither in the config nor in
+the process arguments:
 
 ```json
 {
   "mcpServers": {
     "moodle": {
-      "command": "npx",
-      "args": ["-y", "moodle-mcp"],
-      "env": {
-        "MOODLE_URL": "https://your-moodle.example.com",
-        "MOODLE_WS_TOKEN": "your-ws-token"
-      }
+      "command": "sh",
+      "args": ["-c", "set -a; . \"$HOME/.config/moodle-contentapi/site.env\"; set +a; exec node \"/path/to/moodle-content-mcp/dist/index.js\""]
     }
   }
 }
 ```
 
-Restart Claude Desktop. The five tools above should now be available to the agent.
+Other settings: `MOODLE_WS_TIMEOUT_MS`, `MOODLE_WS_MAX_RETRIES` (reads only), `MOODLE_WS_RATE_LIMIT_PER_SEC`,
+`MCP_LOG_LEVEL`, `MOODLE_MCP_UPLOAD_DIR`, `MOODLE_MCP_DOWNLOAD_DIR`, `MOODLE_MCP_MAX_FILE_BYTES`.
 
-## Examples
+## Rules the tools enforce
 
-### 1. Snapshot a course before acting
+- **Hashes.** `get_fields` first. `expectedhash` is `blocks[].hash` of the language you edit for `mode: lang`, and the
+  field `hash` for `replace` and `redact`. Hashes are opaque: compare, never compute. A dry run returns no `newhash`; a real
+  write does, and a re-read must show the same value. `mlang_inspect` returns structure only, no hashes.
+- **`stoponerror`.** The plugin default stops a batch at the first refused item; pass `stoponerror: false` when
+  later items must still run.
+- **`force`** on `update_fields` is only for `replace` on a field whose current text has unbalanced language blocks.
+  It never overrides a `conflict` (re-read and retry).
+- **Undo.** Keep the `batchid` of every write and undo with `undo_batch`. `undo_last` is for a lost batch id, right
+  after your own write, and never twice in a row (the plugin answers "nothing to undo"). `rollback` reverts one
+  revision.
+- **No write retries.** Writes (`update_fields`, the undo tools, `rollback`, the purge tools, `new_module`) are sent once.
+  After a timeout, network error or 5xx the error says the request may have been applied: check `get_revisions` before retrying.
+  Reads are retried.
+- **`new_module`** on Moodle 5.3: only `subsection` quick-creates; see the tool table above.
+- **Limits.** The plugin caps reads and writes at its `maxbatch` setting (default 50 items per call): split larger sets across calls; `search_text` pages of 50 hits, `get_revisions` pages of 100. Uploads and downloads are confined to
+  `MOODLE_MCP_UPLOAD_DIR` / `MOODLE_MCP_DOWNLOAD_DIR` and capped at 50 MB.
 
-```jsonc
-// tool call
-{
-  "name": "obtener_contexto_curso",
-  "arguments": { "course_id": 42, "incluir_ultimas_clases": 5 }
-}
-```
+## Based on
 
-Response (abridged):
-
-```json
-{
-  "course": { "id": 42, "fullname": "Italiano A1", "shortname": "ITA-A1", "format": "topics", "startdate": 1700000000 },
-  "secciones": [{ "id": 100, "name": "Unidad 3", "section": 3, "visible": true, "modules_count": 6 }],
-  "ultimas_clases": [{ "seccion_id": 100, "seccion_name": "Unidad 3", "ficha_idnumber": "mcp:a9993e364706816aba3e2571" }],
-  "matriculados": { "total": 18, "docentes": 1, "alumnos": 17 }
-}
-```
-
-### 2. Publish a FichaClase (preview first)
-
-```jsonc
-{
-  "name": "publicar_preview",
-  "arguments": {
-    "ficha_path": "/home/alicia/fichas/italiano/a1-2026/u3/c5.md",
-    "course_id": 42
-  }
-}
-```
-
-Response includes `preview_url` Alicia can open to review. Once approved:
-
-```jsonc
-{
-  "name": "confirmar_preview",
-  "arguments": { "seccion_id": 100, "recursos_ids": [501, 502, 503] }
-}
-```
-
-### 3. Escape hatch — call a raw WS function
-
-```jsonc
-{
-  "name": "ws_raw",
-  "arguments": {
-    "function_name": "core_webservice_get_site_info",
-    "params": {}
-  }
-}
-```
-
-Response:
-
-```json
-{ "data": { "sitename": "Aula Italicia", "release": "5.0.2+", ... } }
-```
-
-## Idempotency
-
-Every resource created by this MCP carries a stable `idnumber` of the form:
-
-```
-mcp:<first 24 chars of sha1(ficha.id + "|" + component_id)>
-```
-
-Republishing the same Ficha finds the existing resource by `idnumber` and updates it in place. Nothing gets duplicated. Safe to retry anywhere, anytime.
-
-## v0.1 caveats
-
-v0.1 is honest about its capability boundary. It reliably:
-
-- Looks up a course, its sections and modules.
-- Finds "owned" resources by the `mcp:` idnumber prefix.
-- Updates visibility of pre-existing modules (the preview → confirm workflow).
-- Surfaces structured Moodle errors with stable `code` fields.
-- Never logs tokens, never propagates stack traces.
-
-v0.1 does **not** yet:
-
-- Upload asset files via multipart to the Moodle draft file area. Calls planned for asset upload are reported back in `advertencias` — seed them manually the first time.
-- Create brand-new sections or modules through Web Services. Where a module does not exist yet, the tool returns status `"missing"` plus an `advertencia`. Installing [`local_wsmanagesections`](https://moodle.org/plugins/local_wsmanagesections) (or equivalent) and wiring those endpoints is v0.2 work.
-
-Both gaps are driven out by the integration suite in `tests/integration/` when run against a real Moodle docker.
-
-## Development
-
-```bash
-git clone https://github.com/marcosnahuel/moodle-mcp
-cd moodle-mcp
-npm install
-
-npm run typecheck         # tsc --noEmit
-npm test                  # vitest unit suite
-npm run test:coverage     # with v8 coverage (≥80% enforced)
-npm run build             # tsup → dist/
-
-# Integration — requires docker
-docker compose -f tests/integration/docker-compose.test.yml up -d
-export MOODLE_TEST_URL=http://localhost:8081
-export MOODLE_TEST_TOKEN=<generate in Moodle admin>
-export MOODLE_TEST_COURSE=<course id>
-npm run test:integration
-docker compose -f tests/integration/docker-compose.test.yml down -v
-```
-
-## Security
-
-- The token is never logged. Tokens appearing in any field of any log record are replaced with `***`.
-- URLs in error messages are likewise redacted.
-- HTTPS is required unless `MOODLE_ALLOW_INSECURE=true` (dev-only).
-- The MCP only talks to Moodle via Web Services REST. No cookie auth, no web scraping, no direct DB access.
-
-## Contributing
-
-See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for issue, PR and commit conventions.
-
-By participating in this project you agree to abide by the [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md).
-
-## License
-
-MIT © 2026 Italicia — see [`LICENSE`](./LICENSE).
+[moodle-mcp](https://github.com/MarcosNahuel/moodle-mcp) (GitHub: MarcosNahuel; MIT, forked). The baseline, what was
+dropped and the licence attribution are in [UPSTREAM.md](./UPSTREAM.md). This README replaces the upstream one; none of
+its install instructions apply to this package.

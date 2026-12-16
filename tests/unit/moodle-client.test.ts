@@ -335,3 +335,69 @@ describe('MoodleClient.call', () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe('write functions are never retried (R42)', () => {
+  const writes = [
+    'local_contentapi_update_fields',
+    'local_contentapi_undo_batch',
+    'local_contentapi_undo_last',
+    'local_contentapi_rollback',
+    'local_contentapi_purge_revisions',
+    'local_contentapi_purge_course_cache',
+    'core_courseformat_new_module',
+  ];
+
+  for (const fn of writes) {
+    it(`${fn}: a network error is sent once and says it may have been applied`, async () => {
+      const { fetchFn, calls } = makeFetchQueue([
+        new TypeError('fetch failed'),
+        jsonResponse({ ok: 1 }),
+      ]);
+      const c = createMoodleClient({ ...baseOpts, fetch: fetchFn, maxRetries: 3 });
+      await expect(c.call(fn, {})).rejects.toThrow(/may have been applied; check get_revisions/);
+      expect(calls).toHaveLength(1);
+    });
+  }
+
+  it('a timed-out write is sent once', async () => {
+    let n = 0;
+    const hangingFetch: typeof fetch = (_input, init) =>
+      new Promise((_, reject) => {
+        n++;
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          (err as Error & { name: string }).name = 'AbortError';
+          reject(err);
+        });
+      });
+    const c = createMoodleClient({ ...baseOpts, fetch: hangingFetch, timeoutMs: 20, maxRetries: 3 });
+    const p = c.call('local_contentapi_undo_last', {});
+    await expect(p).rejects.toBeInstanceOf(MoodleTimeoutError);
+    await expect(p).rejects.toThrow(/may have been applied/);
+    expect(n).toBe(1);
+  });
+
+  it('a 5xx on a write is sent once', async () => {
+    const { fetchFn, calls } = makeFetchQueue([textResponse('bad gateway', 502), jsonResponse({})]);
+    const c = createMoodleClient({ ...baseOpts, fetch: fetchFn, maxRetries: 3 });
+    await expect(c.call('local_contentapi_update_fields', {})).rejects.toThrow(/may have been applied/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a read is still retried', async () => {
+    const { fetchFn, calls } = makeFetchQueue([new TypeError('fetch failed'), jsonResponse({ ok: 1 })]);
+    const c = createMoodleClient({ ...baseOpts, fetch: fetchFn, maxRetries: 3 });
+    await expect(c.call('local_contentapi_get_fields', {})).resolves.toEqual({ ok: 1 });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('exception details carry errorcode but never debuginfo', async () => {
+    const { fetchFn } = makeFetchQueue([
+      jsonResponse({ exception: 'e', errorcode: 'c', message: 'm', debuginfo: 'SELECT secret' }),
+    ]);
+    const c = createMoodleClient({ ...baseOpts, fetch: fetchFn });
+    const err = (await c.call('x').catch((e) => e)) as MoodleWsError;
+    expect(JSON.stringify(err.toClientPayload())).not.toContain('SELECT');
+    expect(err.details).toMatchObject({ errorcode: 'c' });
+  });
+});
